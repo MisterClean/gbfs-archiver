@@ -1,0 +1,35 @@
+[package]
+name = "gbfs-archiver"
+version = "0.1.0"
+edition = "2024"
+description = "Archive GBFS observations in SQLite and publish compact Parquet partitions"
+license = "MIT"
+repository = "https://github.com/MisterClean/gbfs-archiver"
+
+[features]
+default = []
+cloud = ["dep:futures-util", "dep:object_store", "dep:tokio"]
+
+[dependencies]
+anyhow = "1"
+arrow-array = "60.1"
+arrow-schema = "60.1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10.4"
+clap = { version = "4.6", features = ["derive", "env"] }
+futures-util = { version = "0.3", optional = true, default-features = false }
+hex = "0.4"
+object_store = { version = "0.14", optional = true, default-features = false, features = ["aws", "azure", "gcp"] }
+parquet = { version = "60.1", default-features = false, features = ["arrow", "zstd"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "gzip", "rustls"] }
+rusqlite = { version = "0.42", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", optional = true, features = ["rt", "fs", "io-util"] }
+url = "2"
+zstd = "0.14"
+
+[profile.release]
+strip = true
