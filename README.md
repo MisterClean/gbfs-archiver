@@ -4,6 +4,25 @@ How many bikes were available at a station yesterday morning? A live bike-share 
 
 The archiver reads the [General Bikeshare Feed Specification (GBFS)](https://gbfs.org/), used by bike-share and scooter operators. It starts with Chicago’s Divvy system and accepts other operators’ discovery URLs. The output is **one Parquet file per system per local calendar day**. You can download a day, query it with DuckDB, or run your own collector.
 
+## Try the public archive
+
+The public catalog includes a small synthetic dataset named `example`. It contains six observations of three feeds for two fictional stations. You can use it to try a download or a query without credentials. Chicago Divvy snapshots are held privately while the terms for historical redistribution are clarified. [Data access guide](https://michaelmclean.me/gbfs-archive) · [Machine-readable catalog](https://gbfs-archive.transit-almanac.workers.dev/catalog.json)
+
+To download the example with `curl` and `jq`, run these commands in an empty directory. They read the catalog to find the daily **manifest**, the small JSON file that names the current Parquet file and gives its size and SHA-256 checksum.
+
+```sh
+catalog=https://gbfs-archive.transit-almanac.workers.dev/catalog.json
+manifest_url=$(curl -fsSL "$catalog" | jq -er 'first(.partitions[] | select(.system == "example") | .manifest_url)')
+curl -fsSL "$manifest_url" -o manifest.json
+file=$(jq -er '.files[] | select(.table == "archive") | .file' manifest.json)
+file_url="${manifest_url%/*}/$file"
+curl -fsSL "$file_url" -o "$file"
+```
+
+Open DuckDB in that directory and run the query below, or pass the HTTPS `file_url` directly to `read_parquet` to let DuckDB request the bytes it needs. To generate your own sample after installing the CLI, run `python3 examples/make_sample.py sample-archive` with a new or empty output directory. [Sample generator](examples/make_sample.py)
+
+**For scripts and agents**, read `partitions` on each catalog page and follow the absolute `next` URL until it is null. A partition identifies a system, local date, timezone and absolute `manifest_url`. Synthetic systems carry `data_kind: "synthetic"`. Resolve the relative Parquet filename against its manifest URL. Keep the manifest with your download and compare its byte count and SHA-256 against the file. Refresh the manifest before a repeat analysis of an open day since new observations can change the filename.
+
 ## What you can learn from the data
 
 | Question | Feed to use |
@@ -36,7 +55,7 @@ archive/
         archive-<sha256>.parquet
 ```
 
-A **manifest** is the small JSON file that names the current Parquet file, gives its size and SHA-256 checksum, and describes the day it covers. The filename changes when the exported data changes. Use the manifest to select the file, especially for a day that is still being collected.
+Each local day has the same manifest and file layout as the public example.
 
 ## Read a day in DuckDB
 
@@ -57,19 +76,9 @@ GROUP BY feed
 ORDER BY feed;
 ```
 
-The file keeps four kinds of rows. An **observation** says when the collector saw a feed. A **payload** identifies its contents. **Members** give the records present in each list, in their original order. **Records** contain the source values plus typed columns such as station ID and available vehicles. This lets several observations share the same records, even if an operator rearranges its station list. The archive format guide includes a working station-availability query and instructions for reconstructing an entire snapshot. [Schema, joins and DuckDB examples](docs/archive-format.md)
+In the public example, this query returns two observations each for `gbfs`, `station_information` and `station_status`.
 
-### Download from an HTTP archive
-
-For a published archive, start with a daily manifest URL. Resolve its `files[0].file` (JSON indexing) against the manifest's directory. DuckDB can also pass that resolved HTTPS URL directly to `read_parquet`. The download below uses `curl` and `jq`. Set `MANIFEST_URL` to the selected day's full manifest URL first.
-
-```sh
-curl -fsSL "$MANIFEST_URL" -o manifest.json
-file=$(jq -er '.files[] | select(.table == "archive") | .file' manifest.json)
-curl -fsSL "${MANIFEST_URL%/*}/$file" -o "$file"
-```
-
-For scripts and agents, retain the manifest with the data. Verify the downloaded byte count and SHA-256 against `files[0].bytes` and `files[0].sha256`. On a later visit, fetch the manifest again and compare hashes to see whether the file changed. Scope joins to the system, date and file you opened. IDs used for joining records can repeat across files.
+The file keeps four kinds of rows. An **observation** says when the collector saw a feed. A **payload** identifies its contents. **Members** give the records present in each list, in their original order. **Records** contain the source values plus typed columns such as station ID and available vehicles. This lets several observations share the same records, even if an operator rearranges its station list. Scope joins to a single file because IDs can repeat across partitions. The archive format guide includes a working station-availability query and instructions for reconstructing an entire snapshot. [Schema, joins and DuckDB examples](docs/archive-format.md)
 
 ## Run a continuous archive
 
@@ -112,14 +121,14 @@ The original `--prune` flag still requests immediate cleanup of verified, comple
 
 ### Collect another operator
 
-Choose a short name and supply the operator's public GBFS discovery URL on the first run. SQLite remembers that URL for later runs.
+Choose a short name and set `DISCOVERY_URL` to the operator's public GBFS discovery URL. SQLite remembers that URL for later runs.
 
 ```sh
 gbfs-archiver collect --system my-city --url "$DISCOVERY_URL"
 gbfs-archiver watch --system my-city --feed station_status,station_information
 ```
 
-Set `DISCOVERY_URL` to the operator's GBFS discovery document before running the example. Omit `--feed` to collect every advertised feed. Localized GBFS v1/v2 catalogs default to English, then the first available language. Use `--language` to choose a language. Flat v3 catalogs and operator-specific fields are supported. For unattended use, `GBFS_SYSTEM` and `GBFS_URL` supply the operator settings. The archive includes source URLs, so use public feed URLs.
+Omit `--feed` to collect every advertised feed. Localized GBFS v1/v2 catalogs default to English, then the first available language. Use `--language` to choose a language. Flat v3 catalogs and operator-specific fields are supported. For unattended use, `GBFS_SYSTEM` and `GBFS_URL` supply the operator settings. The archive includes source URLs, so use public feed URLs.
 
 ## Host your own copy
 
@@ -134,7 +143,15 @@ The default build writes to a directory. For cloud storage, install with `cargo 
 | Google Cloud Storage | `gs://my-bucket/gbfs` | Google credentials, e.g. `GOOGLE_APPLICATION_CREDENTIALS`. |
 | Azure Blob Storage | `az://my-container/gbfs` | Azure account credentials, e.g. `AZURE_STORAGE_ACCOUNT_NAME` and `AZURE_STORAGE_ACCOUNT_KEY`. |
 
-The archiver publishes the Parquet file first and the manifest last. A reader who opens the manifest gets a complete file. Cloud Parquet files use immutable cache headers. Manifests request revalidation. For Cloudflare caching, attach a custom domain to the bucket and enable caching for Parquet files. [R2 S3 compatibility](https://developers.cloudflare.com/r2/api/s3/api/) · [Cloudflare cache setup](https://developers.cloudflare.com/cache/interaction-cloudflare-products/r2/)
+The archiver publishes the Parquet file first and the manifest last. A reader who opens the manifest gets a complete file. Cloud Parquet files use immutable cache headers. Manifests request revalidation. The optional Cloudflare Worker serves the catalog and caches immutable file and range downloads at the edge. Bind your R2 bucket as `ARCHIVE`, set `ARCHIVE_PREFIX` if your destination includes a prefix, and list the system names to publish in `PUBLIC_SYSTEMS`. An empty list exposes an empty catalog. Set `SYNTHETIC_SYSTEMS` to label your generated examples. The hosted reader uses its own public-data bucket. [Example Worker configuration](deploy/cloudflare/cloudflare.config.ts) · [R2 S3 compatibility](https://developers.cloudflare.com/r2/api/s3/api/) · [Cloudflare cache setup](https://developers.cloudflare.com/cache/interaction-cloudflare-products/r2/)
+
+To deploy the reader to your Cloudflare account, edit the Worker name, bucket name and system bindings in the example configuration. Sign in to the Cloudflare CLI, then run these commands from the repository root.
+
+```sh
+cd deploy/cloudflare
+npm ci
+npx cf deploy
+```
 
 ## Size and verification
 
@@ -144,8 +161,9 @@ A replay of 108 Divvy observations produced a **697,531-byte Parquet file** from
 cargo fmt --all --check
 cargo clippy --locked --all-features --all-targets -- -D warnings
 cargo test --locked --all-features
+node --test deploy/cloudflare/worker.test.mjs
 ```
 
 ## Software and data licenses
 
-The repository's license covers the archiver's source code. Each operator sets the terms for its feed. Divvy's GBFS 2.3 feed omits a license URL, and its published data agreement restricts standalone redistribution. MobilityData has documented a catalog display issue that can label feeds with missing licenses as CC BY 4.0. Confirm the terms for historical snapshots before serving a public Divvy archive. [Software license](LICENSE) · [Divvy licensing sources](docs/divvy-profile.md#public-redistribution) · [MobilityData license fallback issue](https://github.com/MobilityData/gbfs/issues/910)
+The MIT License covers the archiver and the fictional records created by the sample generator. Each operator sets the terms for its own feed. Divvy’s GBFS 2.3 response omits licensing information, and its published data agreement restricts standalone redistribution. The Chicago profile documents the source links and the licensing issue reported by MobilityData. [MIT License](LICENSE) · [Divvy licensing sources](docs/divvy-profile.md#public-redistribution)

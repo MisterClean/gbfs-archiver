@@ -1,0 +1,12 @@
+{
+  "name": "gbfs-archive-reader",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test *.test.mjs"
+  },
+  "devDependencies": {
+    "cf": "1.1.0",
+    "wrangler": "4.173.0"
+  }
+}
